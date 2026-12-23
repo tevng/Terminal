@@ -1,6 +1,6 @@
 # Terminal
 
-Terminal is an Electron and xterm.js desktop terminal for local Bash, Zsh, and Windows Command Prompt sessions and SSH connections to Linux hosts.
+Terminal is an Electron and xterm.js desktop terminal for local Bash sessions and SSH connections to Linux hosts.
 
 ## Getting started
 
@@ -20,10 +20,9 @@ Terminal opens in English by default, regardless of the system language. To use 
 
 ## Local terminals
 
-Click **+ Local Terminal** in the header or **Open Local Terminal** on the home screen to start a shell in your home directory. Local and SSH tabs share fonts, themes, search, clipboard shortcuts, and the Markdown reader. Type `exit` to close a local tab.
+Click **+ Local Terminal** in the header or **Open Local Terminal** on the home screen to start Bash in your home directory. Local and SSH tabs share fonts, themes, search, clipboard shortcuts, and the Markdown reader. Type `exit` to close a local tab.
 
-- **System Default** opens Bash on Linux, Zsh on macOS, or the native Command Prompt (`cmd.exe`) on Windows.
-- In **Settings → Local shell**, you can choose Bash or Zsh for future tabs. Linux and macOS use the shell on your `PATH`. On Windows, these two options use the default WSL distribution.
+Bash is the only supported local shell. Linux and macOS use the `bash` on your `PATH`. Windows runs Bash in the default WSL distribution, so WSL must be installed.
 
 ## Tabs, groups, and split view
 

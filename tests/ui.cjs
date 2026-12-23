@@ -2,7 +2,6 @@ const { _electron: electron } = require('playwright');
 const assert = require('node:assert/strict');
 const { Server } = require('ssh2');
 const { generateKeyPairSync } = require('node:crypto');
-const { spawnSync } = require('node:child_process');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -15,10 +14,6 @@ async function run() {
   const results=path.join(root,'test-results');await fs.mkdir(results,{recursive:true});
   const userData=await fs.mkdtemp(path.join(results,'profile-'));
   const sshHome=await fs.mkdtemp(path.join(results,'ssh-home-'));await fs.mkdir(path.join(sshHome,'.ssh'));
-  const defaultShell = process.platform === 'win32' ? 'cmd' : process.platform === 'darwin' ? 'zsh' : 'bash';
-  const alternative = defaultShell === 'zsh' ? 'bash' : 'zsh';
-  const localShells = [defaultShell];
-  if (defaultShell !== 'cmd' && spawnSync(alternative, ['--version']).status === 0) localShells.push(alternative);
   const key=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs1',format:'pem'});
   const channels=[], clients=[];let input='';let app;
   const channelInput = new Map(), channelSize = new Map();
@@ -50,13 +45,14 @@ async function run() {
   await fs.writeFile(path.join(sshHome,'.ssh','config'),`Host fixture-config\n HostName 127.0.0.1\n User test\n Port ${server.address().port}\n IdentityAgent none\n IdentityFile none\n`);
   const errors=[];
   try {
+    // Settings saved by 0.3.1 may name a shell that is no longer offered.
+    await fs.writeFile(path.join(userData, 'settings.json'), JSON.stringify({ profiles: [], appearance: {}, localShell: 'zsh' }));
     const launchEnv={...process.env,SILK_USER_DATA:userData,SILK_SSH_HOME:sshHome};delete launchEnv.ELECTRON_RUN_AS_NODE;
     if (process.platform !== 'win32') {
       const shellHome = await fs.mkdtemp(path.join(results, 'shell-home-'));
       if (process.platform === 'linux') launchEnv.XAUTHORITY ||= path.join(os.homedir(), '.Xauthority');
-      launchEnv.HOME = launchEnv.ZDOTDIR = shellHome;
+      launchEnv.HOME = shellHome;
     }
-    launchEnv.TERMINAL_UI_SHELL_MARKER = 'CMD';
     app=await electron.launch({executablePath:process.env.SILK_TEST_EXE || undefined,args:process.env.SILK_TEST_EXE ? [] : [root],env:launchEnv,timeout:120000});
     // Only this test process auto-accepts the fixture server's host key.
     await app.evaluate(async({dialog,clipboard,ClipboardItem})=>{dialog.showMessageBox=async(_win,options)=>{globalThis.__hostVerificationTitle=options.title;return {response:1};};globalThis.__terminalClipboardBackup=await Promise.all((await clipboard.read()).filter(item=>item.types.length).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));});
@@ -68,7 +64,6 @@ async function run() {
     await page.screenshot({path:path.join(results,'welcome.png')});
     await page.locator('#settings-open').click();
     assert.equal(await page.locator('#language').inputValue(), 'en');
-    assert.equal(await page.locator('#local-shell').inputValue(), 'auto');
     assert.match(await page.locator('#font-latin').inputValue(),/^Comic Mono/);
     assert.match(await page.locator('#font-cjk').inputValue(),/^NSimSun/);
     await page.locator('#font-latin').fill('Comic Mono, Consolas');
@@ -127,44 +122,32 @@ $\includegraphics{https://example.com/no.png}$
     assert.equal(channels.length, 1, 'language changes keep the active SSH connection');
     const nativeError = await page.evaluate(async () => {
       try {
-        await window.silk.startLocal('invalid', 'bash', { cols: 80, rows: 24 });
+        await window.silk.startLocal('invalid', { cols: 80, rows: 24 });
       } catch (error) {
         return error.message;
       }
     });
     assert.ok(nativeError?.includes(translate('zh-CN', 'local.invalidId')), 'IPC errors use the selected language');
     await setLanguage(defaultLocale);
-    const shellNames = { bash: 'Bash', zsh: 'Zsh', cmd: 'CMD' };
-    const setLocalShell = async preference => {
-      await page.locator('#settings-open').click();
-      await page.locator('#local-shell').selectOption(preference);
-      await page.locator('#settings-form button[type=submit]').click();
-      await page.locator('#settings-dialog').waitFor({ state: 'hidden' });
-      const stored = JSON.parse(await fs.readFile(path.join(userData, 'settings.json'), 'utf8'));
-      assert.equal(stored.localShell, preference);
-    };
-    for (const shell of localShells) {
-      if (shell !== defaultShell) await setLocalShell(shell);
-      const name = shellNames[shell];
+    const savedSettings = JSON.parse(await fs.readFile(path.join(userData, 'settings.json'), 'utf8'));
+    assert.equal('localShell' in savedSettings, false, 'saving settings drops the retired shell preference');
+    if (process.platform !== 'win32') {
       const sshInput = input;
       await page.locator('#new-local').click();
-      await page.waitForFunction(name => document.getElementById('connection-state').textContent === `● Local ${name}`, name);
+      await page.waitForFunction(() => document.getElementById('connection-state').textContent === '● Local Bash');
       assert.equal(await page.locator('dialog[open]').count(), 0, 'opening the local shell is a single action');
       assert.equal(await page.locator('.tab').count(), 2);
       assert.equal(await page.locator('#reconnect').isVisible(), false);
-      const command = shell === 'cmd'
-        ? 'echo LOCAL_%TERMINAL_UI_SHELL_MARKER%'
-        : 'if [ -n "$BASH_VERSION" ]; then printf "LOCAL_%s\\n" Bash; else printf "LOCAL_%s\\n" Zsh; fi';
-      await page.keyboard.type(command);
+      await page.keyboard.type('printf "LOCAL_%s\\n" "${BASH_VERSION:+Bash}"');
       await page.keyboard.press('Enter');
       await page.locator('#markdown-open').click();
       let sawOutput = false;
       for (let i = 0; i < 50 && !sawOutput; i++) {
         await page.locator('#markdown-refresh').click();
-        sawOutput = (await page.locator('#markdown-source').inputValue()).includes(`LOCAL_${name}`);
+        sawOutput = (await page.locator('#markdown-source').inputValue()).includes('LOCAL_Bash');
         if (!sawOutput) await page.waitForTimeout(20);
       }
-      assert.ok(sawOutput, `${name} output reaches the active terminal`);
+      assert.ok(sawOutput, 'Bash output reaches the active terminal');
       assert.equal(input, sshInput, 'local input stays in the local PTY');
       await page.locator('#markdown-close').click();
       await page.locator('.terminal-host:not([hidden]) .xterm-helper-textarea').focus();
@@ -174,7 +157,6 @@ $\includegraphics{https://example.com/no.png}$
       assert.match(await page.locator('#connection-state').innerText(), /Connected/);
       assert.equal(channels.length, 1, 'local tabs leave the SSH connection intact');
     }
-    if (localShells.length > 1) await setLocalShell('auto');
     await page.locator('.terminal-host:not([hidden]) .xterm-helper-textarea').focus();
     await page.keyboard.type('echo hello');await page.keyboard.press('Enter');await page.waitForTimeout(100);assert.match(input,/echo hello\r/);
     const ime=await page.context().newCDPSession(page);

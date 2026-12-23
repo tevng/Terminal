@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('silk', {
   appInfo: () => ipcRenderer.invoke('app:info'),
   connect: (profile, size) => ipcRenderer.invoke('ssh:connect', profile, size),
-  startLocal: (id, shell, size) => ipcRenderer.invoke('local:start', id, shell, size),
+  startLocal: (id, size) => ipcRenderer.invoke('local:start', id, size),
   answerAuth: (requestId, answers) => ipcRenderer.invoke('ssh:auth-response',requestId,answers),
   restoreInputFocus: () => ipcRenderer.invoke('input:restore-focus'),
   close: id => ipcRenderer.invoke('terminal:close', id),

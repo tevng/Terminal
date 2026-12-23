@@ -18,14 +18,8 @@ import './themes.css';
 import './workspace.css';
 const $ = id => document.getElementById(id), api = window.silk;
 const appInfo = await api.appInfo();
-const localShellNames = { bash: 'Bash', zsh: 'Zsh', cmd: 'CMD' };
 $('app-version').textContent = `v${appInfo.version}`;
-if (appInfo.defaultShell === 'cmd') {
-  for (const option of $('local-shell').options) {
-    if (option.value !== 'auto') option.textContent += ' (WSL)';
-  }
-}
-let settings = { profiles: [], appearance: defaults, locale: defaultLocale, localShell: 'auto' };
+let settings = { profiles: [], appearance: defaults, locale: defaultLocale };
 let options = defaults, active = null, counter = 0, configResult, configError;
 let locale = defaultLocale;
 const t = (key, values) => translate(locale, key, values);
@@ -174,7 +168,7 @@ function requestFit() {
 }
 function status() {
   const s = current();
-  $('reconnect').hidden = !s || Boolean(s.profile.shell);
+  $('reconnect').hidden = !s || Boolean(s.profile.local);
   $('split-open').hidden = sessions.size < 2;
   $('split-open').setAttribute('aria-pressed', String(Boolean(split)));
   if (!s) {
@@ -185,7 +179,7 @@ function status() {
   }
   const symbol = s.state === 'ready' ? '●' : s.state === 'connecting' ? '◌' : '○';
   const state = s.state === 'ready' ? 'terminal.connected' : s.state === 'connecting' ? 'terminal.connecting' : 'terminal.disconnected';
-  const label = s.profile.shell ? t('local.status', { shell: s.profile.name }) : `${t(state)}  ${s.profile.username}@${s.profile.host}`;
+  const label = s.profile.local ? t('local.status') : `${t(state)}  ${s.profile.username}@${s.profile.host}`;
   $('connection-state').textContent = `${symbol} ${label}`;
   const buffer = t(s.term.buffer.active.type === 'alternate' ? 'terminal.alternate' : 'terminal.normal');
   $('session-info').textContent = `${s.term.cols} × ${s.term.rows}  ·  xterm-256color  ·  ${buffer}`;
@@ -267,9 +261,9 @@ function newSession(profile) {
     allowTransparency: false, rescaleOverlappingGlyphs: true, minimumContrastRatio: 1, altClickMovesCursor: false, scrollOnUserInput: true, smoothScrollDuration: 0,
     linkHandler: { activate: () => {} } });
   const fitter = new FitAddon(), search = new SearchAddon(); term.loadAddon(fitter); term.loadAddon(search); term.loadAddon(new Unicode11Addon()); term.loadAddon(new UnicodeGraphemesAddon()); term.unicode.activeVersion = options.unicode === '11' ? '11' : '15-graphemes';
-  const s = { key, profile: { name: profile.name, host: profile.host, port: profile.port, username: profile.username, auth: profile.auth, shell: profile.shell }, term, fit: fitter, search, element, tab, label, state: 'connecting', sessionId: null, gpu: null };
+  const s = { key, profile: { name: profile.name, host: profile.host, port: profile.port, username: profile.username, auth: profile.auth, local: profile.local }, term, fit: fitter, search, element, tab, label, state: 'connecting', sessionId: null, gpu: null };
   sessions.set(key,s); close.onclick = () => {
-    const message = t(s.profile.shell ? 'local.closeConfirm' : 'ssh.closeConfirm');
+    const message = t(s.profile.local ? 'local.closeConfirm' : 'ssh.closeConfirm');
     if (s.state !== 'closed' && !confirm(message)) return;
     removeSession(s);
   };
@@ -303,11 +297,11 @@ async function startSession(profile) {
   const s = newSession(profile);
   const size = { cols: s.term.cols, rows: s.term.rows };
   try {
-    if (profile.shell) {
+    if (profile.local) {
       // Register before spawning so even an immediate prompt or exit can be routed.
       s.sessionId = `local:${crypto.randomUUID()}`;
       bySessionId.set(s.sessionId, s);
-      await api.startLocal(s.sessionId, profile.shell, size);
+      await api.startLocal(s.sessionId, size);
       return;
     }
     const id = await api.connect(profile, size);
@@ -317,7 +311,7 @@ async function startSession(profile) {
     api.resize(id, s.term.cols, s.term.rows);
   } catch (e) {
     removeSession(s, { closeBackend: false });
-    toast(t(profile.shell ? 'local.startFailed' : 'ssh.connectFailed', { reason: e.message }));
+    toast(t(profile.local ? 'local.startFailed' : 'ssh.connectFailed', { reason: e.message }));
   }
 }
 api.onEvent(event => {
@@ -326,7 +320,7 @@ api.onEvent(event => {
   if(event.type==='auth-cancel'){cancelAuth(event.requestId);return;}
   if (event.type === 'notice') toast(event.message);
   else if (event.type === 'data') s.term.write(typeof event.data === 'string' ? event.data : new Uint8Array(event.data), () => { api.ack(event.id,event.seq); });
-  else if (event.type === 'ready') { s.state = 'ready'; api.resize(s.sessionId,s.term.cols,s.term.rows); status();if(s.key===active && !s.profile.shell)requestInputRecovery(); }
+  else if (event.type === 'ready') { s.state = 'ready'; api.resize(s.sessionId,s.term.cols,s.term.rows); status();if(s.key===active && !s.profile.local)requestInputRecovery(); }
   else if (event.type === 'error') { s.state = 'closed';toast(t('terminal.sessionError', { name: s.profile.name || s.profile.host, reason: event.message }));status(); }
   else if (event.type === 'closed') {removeSession(s,{closeBackend:false});}
 });
@@ -389,12 +383,10 @@ $('connect-form').onsubmit = async e => {
 $('delete-profile').onclick = async () => { const value = $('saved-profile').value; if (!value || value.startsWith('config:')) return; settings.profiles.splice(Number(value),1); try { await persist(); profilesList(); } catch(e) { report(e); } };
 for (const id of ['new-tab','welcome-connect']) $(id).onclick = () => openConnect();
 function openLocal() {
-  const preference = settings.localShell;
-  const shell = preference === 'auto' ? appInfo.defaultShell : preference;
-  void startSession({ shell: preference, name: localShellNames[shell] });
+  void startSession({ local: true, name: 'Bash' });
 }
 for (const id of ['new-local', 'welcome-local']) $(id).onclick = openLocal;
-$('reconnect').onclick = () => { const s = current(); if (s && !s.profile.shell) openConnect(s.profile); };
+$('reconnect').onclick = () => { const s = current(); if (s && !s.profile.local) openConnect(s.profile); };
 function checkedSplitKeys() {
   return [...splitChoices.querySelectorAll('input:checked')].map(input => Number(input.value));
 }
@@ -444,16 +436,15 @@ function readFields() { return sanitizeOptions({ ...options,fontPresetVersion:2,
 $('settings-open').onclick = () => {
   settingsFields(options);
   $('language').value = locale;
-  $('local-shell').value = settings.localShell;
   $('settings-error').textContent = '';
   $('settings-dialog').showModal();
 };
-$('settings-reset').onclick = () => { settingsFields(defaults); $('local-shell').value = 'auto'; };
+$('settings-reset').onclick = () => settingsFields(defaults);
 $('settings-form').onsubmit = async e => {
   e.preventDefault(); const next = readFields();
   try {
     const nextLocale = normalizeLocale($('language').value);
-    const updated = { ...settings, appearance: next, locale: nextLocale, localShell: $('local-shell').value };
+    const updated = { ...settings, appearance: next, locale: nextLocale };
     await api.saveSettings(updated);
     settings = updated; options = next;
     if (locale !== nextLocale) applyLocale(nextLocale);
