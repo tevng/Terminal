@@ -36,6 +36,10 @@ export function xtermImePlugin(){
     build.onLoad({filter:/[\\/]CoreBrowserTerminal\.ts$/},async args=>{
       let source=(await readFile(args.path,'utf8')).replace(/\r\n/g,'\n');
       source=replaceOnce(source,"'compositionend', () => this._compositionHelper!.compositionend()","'compositionend', (event: CompositionEvent) => this._compositionHelper!.compositionend(event)");
+      source=replaceOnce(source,'protected _keyDown(event: KeyboardEvent): boolean | undefined {',`protected _keyDown(event: KeyboardEvent): boolean | undefined {
+    // A held key's keypress must not suppress input committed by the next key,
+    // including keydown 229, which returns early and never reaches keypress.
+    this._keyPressHandled = false;`);
       source=replaceOnce(source,'    if (result.cancel) {',`    // Linux input methods can commit converted text after a regular printable keydown.
     // Let the native keypress or input event deliver it before canceling the key.
     if (Browser.isLinux && event.key.length === 1 && result.key === event.key && !event.ctrlKey && !event.altKey && !event.metaKey) {

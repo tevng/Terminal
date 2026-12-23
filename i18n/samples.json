@@ -9,5 +9,7 @@
   "fullWidthComma": "，",
   "fullWidthPeriod": "。",
   "fullWidthRollover": "，，。。！！",
-  "fullWidthPunctuation": "，。！？：；（）“”《》、"
+  "fullWidthPunctuation": "，。！？：；（）“”《》、",
+  "imeEllipsis": "……",
+  "imeDash": "——"
 }

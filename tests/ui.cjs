@@ -297,6 +297,33 @@ $\includegraphics{https://example.com/no.png}$
         for (let i = 0; i < 100 && input.length - before < expected.length; i++) await page.waitForTimeout(20);
         assert.equal(input.slice(before), expected, 'Linux Pinyin sends the committed punctuation exactly once');
       }
+      for (const commit of [samples.imeEllipsis, samples.imeDash]) {
+        const before = input.length;
+        await page.evaluate(async commit => {
+          const textarea = document.activeElement;
+          const comma = { key: ',', code: 'Comma', keyCode: 188, which: 188, bubbles: true, cancelable: true };
+          const process = { key: 'Process', code: 'Digit6', keyCode: 229, which: 229, bubbles: true, cancelable: true };
+          const insert = data => {
+            textarea.value += data;
+            textarea.dispatchEvent(new InputEvent('input', { data, inputType: 'insertText', bubbles: true, composed: true }));
+          };
+          if (textarea.dispatchEvent(new KeyboardEvent('keydown', comma))) {
+            textarea.dispatchEvent(new KeyboardEvent('keypress', { ...comma, keyCode: 44, which: 44, charCode: 44 }));
+            insert(',');
+          }
+          // The IME commits without a keypress while the comma key is still held.
+          textarea.dispatchEvent(new KeyboardEvent('keydown', process));
+          insert(commit);
+          // Let the deferred textarea diff run before any keyup clears the keypress state.
+          await new Promise(resolve => setTimeout(resolve, 20));
+          textarea.dispatchEvent(new KeyboardEvent('keyup', comma));
+          textarea.dispatchEvent(new KeyboardEvent('keyup', process));
+        }, commit);
+        const expected = ',' + commit;
+        for (let i = 0; i < 100 && input.length - before < expected.length; i++) await page.waitForTimeout(20);
+        await page.waitForTimeout(30);
+        assert.equal(input.slice(before), expected, 'an IME commit that overlaps a held keypress key is sent exactly once');
+      }
       const before = input.length;
       await page.keyboard.type(',.!?');
       for (let i = 0; i < 100 && input.length - before < 4; i++) await page.waitForTimeout(20);
