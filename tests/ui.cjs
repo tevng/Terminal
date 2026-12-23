@@ -106,7 +106,7 @@ $\includegraphics{https://example.com/no.png}$
     await page.waitForFunction(()=>document.querySelectorAll('#markdown-content .katex').length>=4);
     assert.equal(await page.locator('#markdown-content .katex-display').count(),2);
     assert.equal(await page.locator('#markdown-content code .katex').count(),0);
-    assert.equal(await page.locator('#markdown-content img, #markdown-content a[href], #markdown-content script').count(),0);
+    assert.equal(await page.locator('#markdown-content img, #markdown-content a[href^="javascript:"], #markdown-content script').count(),0);
     await page.screenshot({path:path.join(results,'math.png')});
     await page.locator('#markdown-close').click();
     const connect=async name=>{
@@ -134,17 +134,17 @@ $\includegraphics{https://example.com/no.png}$
     if (process.platform !== 'win32') {
       const sshInput = input;
       await page.locator('#new-local').click();
-      await page.waitForFunction(() => document.getElementById('connection-state').textContent === '● Local Bash');
+      await page.waitForFunction(shell => document.getElementById('connection-state').textContent === '● Local '+shell,process.platform==='darwin'?'Zsh':'Bash');
       assert.equal(await page.locator('dialog[open]').count(), 0, 'opening the local shell is a single action');
       assert.equal(await page.locator('.tab').count(), 2);
       assert.equal(await page.locator('#reconnect').isVisible(), false);
-      await page.keyboard.type('printf "LOCAL_%s\\n" "${BASH_VERSION:+Bash}"');
+      await page.keyboard.type('printf "LOCAL_%s\\n" "${BASH_VERSION:+Bash}${ZSH_VERSION:+Zsh}"');
       await page.keyboard.press('Enter');
       await page.locator('#markdown-open').click();
       let sawOutput = false;
       for (let i = 0; i < 50 && !sawOutput; i++) {
         await page.locator('#markdown-refresh').click();
-        sawOutput = (await page.locator('#markdown-source').inputValue()).includes('LOCAL_Bash');
+        sawOutput = (await page.locator('#markdown-source').inputValue()).includes(process.platform==='darwin'?'LOCAL_Zsh':'LOCAL_Bash');
         if (!sawOutput) await page.waitForTimeout(20);
       }
       assert.ok(sawOutput, 'Bash output reaches the active terminal');

@@ -6,14 +6,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const test = require('node:test');
-const { LocalSessions, bashCommand } = require('../electron/local.cjs');
+const { LocalSessions, localCommand, defaultLocalShell } = require('../electron/local.cjs');
 const { cjkSample } = require('../i18n/samples.json');
 
 const sessionId = () => `local:${randomUUID()}`;
 const size = { cols: 80, rows: 24 };
 
 function hasBash() {
-  if (process.platform === 'win32') return false;
+  if (process.platform !== 'linux') return false;
   return (process.env.PATH || '/usr/bin:/bin').split(path.delimiter).some(directory => {
     if (!path.isAbsolute(directory)) return false;
     try { accessSync(path.join(directory, 'bash'), constants.X_OK); return true; } catch { return false; }
@@ -36,16 +36,14 @@ test('local sessions reject malformed IDs and sizes', () => {
   assert.equal(manager.items.size, 0);
 });
 
-test('local terminals only launch Bash, through WSL on Windows', () => {
-  const win = { platform: 'win32', env: { SystemRoot: 'D:\\Windows' } };
-  assert.deepEqual(bashCommand({ ...win, isExecutable: file => file.endsWith('wsl.exe') }), {
-    file: 'D:\\Windows\\System32\\wsl.exe', args: ['--cd', '~', '--exec', 'bash', '-i']
-  });
-  assert.throws(() => bashCommand({ ...win, isExecutable: file => file.endsWith('cmd.exe') }), /WSL was not found/);
-  for (const platform of ['linux', 'darwin']) {
-    const env = { PATH: 'relative:/opt/bin:/bin' };
-    assert.deepEqual(bashCommand({ platform, env, isExecutable: file => file.startsWith('/bin/') }), { file: '/bin/bash', args: ['-i'] });
-    assert.throws(() => bashCommand({ platform, env, isExecutable: file => file.endsWith('zsh') }), /Bash was not found/);
+test('local shell follows the platform: Windows CMD, Linux Bash, macOS Zsh',()=>{
+  assert.equal(defaultLocalShell('win32'),'cmd');assert.equal(defaultLocalShell('linux'),'bash');assert.equal(defaultLocalShell('darwin'),'zsh');
+  assert.deepEqual(localCommand({platform:'win32',env:{SystemRoot:'D:\\Windows'},isExecutable:file=>file.endsWith('cmd.exe')}),{file:'D:\\Windows\\System32\\cmd.exe',args:[]});
+  assert.throws(()=>localCommand({platform:'win32',env:{},isExecutable:file=>file.endsWith('bash.exe')||file.endsWith('wsl.exe')}),/CMD was not found/);
+  for(const [platform,shell,args]of [['linux','bash',['-i']],['darwin','zsh',['-l','-i']]]){
+    const options={platform,env:{PATH:'relative:/opt/bin:/bin'}};
+    assert.deepEqual(localCommand({...options,isExecutable:file=>file==='/bin/'+shell}),{file:'/bin/'+shell,args});
+    assert.throws(()=>localCommand({...options,isExecutable:()=>false}),/was not found/);
   }
 });
 

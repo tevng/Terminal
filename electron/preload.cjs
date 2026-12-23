@@ -1,5 +1,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('silk', {
+  openReaderLink:(id,value,base)=>ipcRenderer.invoke('reader:open-link',id,value,base),
+  filesWindow: (id,folder) => ipcRenderer.invoke('files:window',id,folder),
+  filesRoot: () => ipcRenderer.invoke('files:root'),
+  filesChooseRoot: () => ipcRenderer.invoke('files:choose-root'),
+  terminalReady: () => ipcRenderer.invoke('terminal:ready'),
+  connectLaunch: (token,size) => ipcRenderer.invoke('terminal:connect-launch',token,size),
   appInfo: () => ipcRenderer.invoke('app:info'),
   connect: (profile, size) => ipcRenderer.invoke('ssh:connect', profile, size),
   startLocal: (id, size) => ipcRenderer.invoke('local:start', id, size),

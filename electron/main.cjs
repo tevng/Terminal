@@ -1,9 +1,12 @@
-const { app, BrowserWindow, ipcMain, dialog, session, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, clipboard, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
 const { Sessions, validateProfile } = require('./ssh.cjs');
-const { LocalSessions } = require('./local.cjs');
+const { LocalSessions, defaultLocalShell } = require('./local.cjs');
+const { launchMode, userTasks } = require('./launch.cjs');
+const { randomUUID } = require('node:crypto');
+const { FileWindows } = require('./files-window.cjs');
 const { ConfigStore } = require('./config.cjs');
 const { defaultLocale, normalizeLocale, translate } = require('../i18n/index.cjs');
 const {existsSync}=require('node:fs');
@@ -11,7 +14,15 @@ const legacyData=['Silk Terminal','silk-ssh-terminal'].map(name=>path.join(app.g
 app.setPath('userData',process.env.SILK_USER_DATA || legacyData || path.join(app.getPath('appData'),'Terminal'));
 app.setName('Terminal');
 if(process.platform==='win32')app.setAppUserModelId('local.terminal.ssh');
-let win, ssh, local;
+let win, ssh, local, files;
+let cacheRoot, quitting = false, terminalReady = false;
+const launchRequests = new Map();
+const initialMode = launchMode(process.argv);
+const primaryInstance = app.requestSingleInstanceLock({mode:initialMode});
+if (!primaryInstance) app.exit(0);
+app.on('second-instance', (_event, argv, _cwd, data) => {
+  runtimeReady.then(() => data?.mode === 'files' || (!data?.mode && launchMode(argv) === 'files') ? files.open() : openTerminalWindow()).catch(console.error);
+});
 let locale = defaultLocale;
 const t = (key, values) => translate(locale, key, values);
 const authRequests=new Map();
@@ -43,13 +54,13 @@ function sessionManager(id) {
   return typeof id === 'string' && id.startsWith('local:') ? local : ssh;
 }
 let verification = Promise.resolve();
-function verify(profile, fingerprint) {
+function verify(profile, fingerprint, parent = win) {
   const next = verification.then(async () => {
-    if (!win || win.isDestroyed()) return false;
+    if (!parent || parent.isDestroyed()) return false;
     const hosts = await readJSON(hostsPath(), {}), host = `[${profile.host}]:${profile.port}`;
     if (hosts[host] === fingerprint) return true;
     const changed = Boolean(hosts[host]);
-    const result = await dialog.showMessageBox(win, {
+    const result = await dialog.showMessageBox(parent, {
       type: changed ? 'warning' : 'question', title: t(changed ? 'ssh.hostChanged' : 'ssh.verifyHost'),
       message: `${host}\nSHA256:${Buffer.from(fingerprint, 'hex').toString('base64').replace(/=+$/, '')}`,
       detail: t(changed ? 'ssh.changedHostDetail' : 'ssh.firstHostDetail'),
@@ -60,14 +71,46 @@ function verify(profile, fingerprint) {
   });
   verification = next.catch(() => {}); return next;
 }
-app.whenReady().then(() => {
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+async function openTerminalWindow() {
+  if(win && !win.isDestroyed()){if(win.isMinimized())win.restore();win.show();win.focus();return;}
+  terminalReady = false;
   win = new BrowserWindow({ width: 1360, height: 880, minWidth: 860, minHeight: 560, backgroundColor: '#101318', title: 'Terminal', icon:path.join(__dirname,'../dist/terminal.ico'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false } });
   win.setMenuBarVisibility(false);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
-  handle('app:info', () => ({ version: app.getVersion() }));
+  const target = win;
+  const closeSessions = () => { local.closeAll(); ssh.closeAll(); };
+  target.webContents.on('render-process-gone', closeSessions);
+  target.on('closed', () => {closeSessions();terminalReady=false;launchRequests.clear();});
+  await target.loadURL(indexURL);
+}
+function pendingLaunches() {
+  return [...launchRequests].filter(([,request])=>!request.dispatched).map(([token,request]) => {request.dispatched=true;return {token,profile:{host:request.profile.host,port:request.profile.port,username:request.profile.username,auth:request.profile.auth,name:request.profile.host+' · '+request.folder,cwd:request.folder}};});
+}
+async function openDirectoryTerminal(profile, folder) {
+  if(launchRequests.size>=24)throw Error(t('terminal.sessionLimit'));
+  if(profile.auth==='key')keyGrants.add(profile.keyPath);
+  const token=randomUUID();launchRequests.set(token,{profile,folder});
+  await openTerminalWindow();
+  if(terminalReady)for(const request of pendingLaunches())sendTerminal({type:'launch-directory',...request});
+}
+async function connectSSH(p, size, directory) {
+  if(p?.auth==='config') {
+    if(typeof p.host!=='string' || p.host.length>253)throw Error(t('ssh.invalidAlias'));
+    await configStore.load();
+    const plan=configStore.plan(p.host).map(hop=>({...hop,auth:'config',password:String(p.password||''),passphrase:String(p.passphrase||'')}));
+    checkSessionLimit();return ssh.connect({...plan.at(-1),plan},size,false,directory);
+  }
+  checkSessionLimit();
+  return ssh.connect({host:p.host,port:p.port,username:p.username,auth:p.auth,keyPath:p.keyPath,password:p.password,passphrase:p.passphrase},size,false,directory);
+}
+const runtimeReady = app.whenReady().then(async () => {
+  const initialSettings = await readJSON(storePath(), {});
+  locale = normalizeLocale(initialSettings.locale);
+  cacheRoot = initialSettings.fileCacheRoot || path.join(app.getPath('userData'), 'file-cache');
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  handle('app:info', () => ({ version: app.getVersion(), defaultShell: defaultLocalShell() }));
   local = new LocalSessions({ send: sendTerminal, t });
   ssh = new Sessions({ send: payload => {
     if(payload.type==='closed')for(const [requestId,request]of authRequests)if(request.id===payload.id){clearTimeout(request.timer);authRequests.delete(requestId);request.reject(Error(t('auth.sessionClosed')));}
@@ -75,6 +118,28 @@ app.whenReady().then(() => {
   }, verify,requestAuth,t,
     agent: process.env.SSH_AUTH_SOCK || (process.platform === 'win32' ? '\\\\.\\pipe\\openssh-ssh-agent' : undefined),
     readKey: async (file, fromConfig=false) => { if (!fromConfig && !keyGrants.has(file)) throw Error(t('ssh.keyPermission')); const stat = await fs.stat(file); if (!stat.isFile() || stat.size > 1024 * 1024) throw Error(t('ssh.invalidKey')); return fs.readFile(file); }
+  });
+  files = new FileWindows({ cacheRoot, configStore, verify, readSettings: () => readJSON(storePath(), {}), t, openTerminal: openDirectoryTerminal });
+  handle('files:window', async (id,folder) => {
+    if(id===undefined)return files.open();
+    const session=ssh.items.get(id);if(!session?.ready||session.closed)throw Error(t('auth.sessionClosed'));
+    if(folder!==undefined&&folder!==null&&(typeof folder!=='string'||!folder.startsWith('/')||folder.includes('\0')||Buffer.byteLength(folder)>8192))throw Error('Invalid remote directory');
+    await files.openFromTerminal(id,structuredClone(session.connectionProfile),folder||'.');
+  });
+  handle('reader:open-link',async (id,value,base)=>{
+    const link=require('./reader-links.cjs').readerLink(value);if(!link)throw Error(t('reader.blockedLink'));
+    if(link.kind==='web')return shell.openExternal(link.url);
+    const session=ssh.items.get(id);if(!session?.ready||session.closed)throw Error(t('reader.needSSH'));
+    const profile=session.connectionProfile;
+    if(link.host&&!['localhost',profile.host,profile.alias,profile.plan?.at(-1)?.alias].filter(Boolean).some(host=>host.toLowerCase()===link.host.toLowerCase()))throw Error(t('reader.wrongHost'));
+    if(base!=null&&(typeof base!=='string'||!base.startsWith('/')||base.includes('\0')||base.length>8192))throw Error('Invalid remote base');
+    const remote=link.path.startsWith('/')||link.path.startsWith('~/')?link.path:path.posix.join(base||'.',link.path);
+    return files.openFromTerminal(id,structuredClone(profile),remote,'open-target');
+  });
+  handle('files:root', () => cacheRoot);
+  handle('files:choose-root', async () => {
+    const result = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath: cacheRoot });
+    return result.canceled ? null : result.filePaths[0];
   });
   handle('config:list',()=>configStore.list());
   handle('input:restore-focus',async()=>{
@@ -94,17 +159,11 @@ app.whenReady().then(() => {
     clearTimeout(request.timer);authRequests.delete(requestId);
     if(answers===null)request.reject(Error(t('auth.cancelled')));else request.resolve(answers);
   });
-  handle('ssh:connect', async (p, size) => {
-    if(p?.auth==='config') {
-      if(typeof p.host!=='string' || p.host.length>253)throw Error(t('ssh.invalidAlias'));
-      await configStore.load();
-      const plan=configStore.plan(p.host).map(hop=>({...hop,auth:'config',password:String(p.password||''),passphrase:String(p.passphrase||'')}));
-      checkSessionLimit();
-      return ssh.connect({...plan.at(-1),plan},size);
-    }
-    // Renderer cannot submit arbitrary key grants, agents, or a connection plan.
-    checkSessionLimit();
-    return ssh.connect({host:p.host,port:p.port,username:p.username,auth:p.auth,keyPath:p.keyPath,password:p.password,passphrase:p.passphrase},size);
+  handle('ssh:connect', (p, size) => connectSSH(p, size));
+  handle('terminal:ready', () => {terminalReady=true;return pendingLaunches();});
+  handle('terminal:connect-launch', (token,size) => {
+    const request=launchRequests.get(token);if(!request)throw Error('Terminal launch request expired');
+    launchRequests.delete(token);return connectSSH(request.profile,size,request.folder);
   });
   handle('local:start', (id, size) => {
     checkSessionLimit();
@@ -135,14 +194,24 @@ app.whenReady().then(() => {
     if (JSON.stringify(appearance).length > 20000) throw Error(t('settings.tooLarge'));
     const nextLocale = normalizeLocale(data.locale);
     saving = saving.catch(() => {}).then(async () => {
-      await writeJSON(storePath(), { profiles, appearance, locale: nextLocale });
+      const fileCacheRoot = typeof data.fileCacheRoot === 'string' && path.isAbsolute(data.fileCacheRoot) ? data.fileCacheRoot : cacheRoot;
+      await writeJSON(storePath(), { profiles, appearance, locale: nextLocale, fileCacheRoot });
       locale = nextLocale;
+      if(process.platform==='win32'&&!process.env.SILK_USER_DATA)app.setUserTasks(userTasks(process.execPath,app.getAppPath(),app.isPackaged,t));
     });
     return saving;
   });
-  const closeSessions = () => { local.closeAll(); ssh.closeAll(); };
-  win.webContents.on('render-process-gone', closeSessions);
-  win.on('closed', closeSessions);
-  win.loadURL(indexURL);
+  if(process.platform==='win32' && !process.env.SILK_USER_DATA)app.setUserTasks(userTasks(process.execPath,app.getAppPath(),app.isPackaged,t));
+  if(initialMode==='files')await files.open();else await openTerminalWindow();
 });
 app.on('window-all-closed', () => app.quit());
+
+app.on('before-quit', event => {
+  if (quitting || !files) return;
+  event.preventDefault();
+  local?.closeAll(); ssh?.closeAll();
+  files.cleanup().then(() => { quitting = true; app.quit(); }, async error => {
+    await dialog.showMessageBox({ type: 'error', message: 'Terminal cache cleanup failed', detail: error.message });
+    quitting = true; app.quit();
+  });
+});

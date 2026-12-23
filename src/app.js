@@ -1,3 +1,6 @@
+import {wireReaderClipboard} from './reader-clipboard.js';
+import {reportedDirectory} from './remote-directory.cjs';
+import { installFiles } from './files.js';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
@@ -179,7 +182,7 @@ function status() {
   }
   const symbol = s.state === 'ready' ? '●' : s.state === 'connecting' ? '◌' : '○';
   const state = s.state === 'ready' ? 'terminal.connected' : s.state === 'connecting' ? 'terminal.connecting' : 'terminal.disconnected';
-  const label = s.profile.local ? t('local.status') : `${t(state)}  ${s.profile.username}@${s.profile.host}`;
+  const label = s.profile.local ? t('local.status',{shell:s.profile.name}) : `${t(state)}  ${s.profile.username}@${s.profile.host}`;
   $('connection-state').textContent = `${symbol} ${label}`;
   const buffer = t(s.term.buffer.active.type === 'alternate' ? 'terminal.alternate' : 'terminal.normal');
   $('session-info').textContent = `${s.term.cols} × ${s.term.rows}  ·  xterm-256color  ·  ${buffer}`;
@@ -262,6 +265,8 @@ function newSession(profile) {
     linkHandler: { activate: () => {} } });
   const fitter = new FitAddon(), search = new SearchAddon(); term.loadAddon(fitter); term.loadAddon(search); term.loadAddon(new Unicode11Addon()); term.loadAddon(new UnicodeGraphemesAddon()); term.unicode.activeVersion = options.unicode === '11' ? '11' : '15-graphemes';
   const s = { key, profile: { name: profile.name, host: profile.host, port: profile.port, username: profile.username, auth: profile.auth, local: profile.local }, term, fit: fitter, search, element, tab, label, state: 'connecting', sessionId: null, gpu: null };
+  s.cwd=profile.cwd||null;
+  for(const code of [7,1337])term.parser.registerOscHandler(code,value=>{const folder=reportedDirectory(value,code);if(folder)s.cwd=folder;return true;});
   sessions.set(key,s); close.onclick = () => {
     const message = t(s.profile.local ? 'local.closeConfirm' : 'ssh.closeConfirm');
     if (s.state !== 'closed' && !confirm(message)) return;
@@ -279,7 +284,7 @@ function newSession(profile) {
   }, true);
   element.addEventListener('focusin', focusPane);
   s.clipboard=wireClipboard({element,term,api,t,ready:()=>s.state==='ready',notify:toast,error:report});
-  term.onData(data => { if (s.state === 'ready') api.input(s.sessionId, data); });
+  term.onData(data => { if (s.state === 'ready') {if(/[\r\n]/.test(data))s.cwd=null;api.input(s.sessionId, data);} });
   term.onBinary(data => { if (s.state === 'ready') api.input(s.sessionId, data, true); });
   term.onResize(({cols, rows}) => { if (s.sessionId) api.resize(s.sessionId,cols,rows); });
   term.onTitleChange(title => { label.textContent = title.slice(0,100) || s.profile.name || s.profile.host; });
@@ -304,7 +309,7 @@ async function startSession(profile) {
       await api.startLocal(s.sessionId, size);
       return;
     }
-    const id = await api.connect(profile, size);
+    const id = profile.launchToken ? await api.connectLaunch(profile.launchToken, size) : await api.connect(profile, size);
     if (!sessions.has(s.key)) { await api.close(id); return; }
     s.sessionId = id;
     bySessionId.set(id, s);
@@ -315,6 +320,7 @@ async function startSession(profile) {
   }
 }
 api.onEvent(event => {
+  if(event.type==='launch-directory'){void startSession({...event.profile,launchToken:event.token});return;}
   const s = bySessionId.get(event.id); if (!s) return;
   if(event.type==='auth'){queueAuth(s,event);return;}
   if(event.type==='auth-cancel'){cancelAuth(event.requestId);return;}
@@ -383,7 +389,7 @@ $('connect-form').onsubmit = async e => {
 $('delete-profile').onclick = async () => { const value = $('saved-profile').value; if (!value || value.startsWith('config:')) return; settings.profiles.splice(Number(value),1); try { await persist(); profilesList(); } catch(e) { report(e); } };
 for (const id of ['new-tab','welcome-connect']) $(id).onclick = () => openConnect();
 function openLocal() {
-  void startSession({ local: true, name: 'Bash' });
+  void startSession({ local: true, name: {cmd:'CMD',bash:'Bash',zsh:'Zsh'}[appInfo.defaultShell] });
 }
 for (const id of ['new-local', 'welcome-local']) $(id).onclick = openLocal;
 $('reconnect').onclick = () => { const s = current(); if (s && !s.profile.local) openConnect(s.profile); };
@@ -444,7 +450,7 @@ $('settings-form').onsubmit = async e => {
   e.preventDefault(); const next = readFields();
   try {
     const nextLocale = normalizeLocale($('language').value);
-    const updated = { ...settings, appearance: next, locale: nextLocale };
+    const updated = { ...settings, appearance: next, locale: nextLocale, fileCacheRoot: $('files-cache-root').value };
     await api.saveSettings(updated);
     settings = updated; options = next;
     if (locale !== nextLocale) applyLocale(nextLocale);
@@ -468,16 +474,21 @@ $('find-open').onclick = () => { $('find-bar').hidden = false; $('find-input').f
 $('find-close').onclick = () => { $('find-bar').hidden = true; current()?.search.clearDecorations(); current()?.term.focus(); };
 $('find-input').onkeydown = e => { if (e.key === 'Enter') search(e.shiftKey); if (e.key === 'Escape') $('find-close').click(); };
 $('find-next').onclick = () => search(); $('find-prev').onclick = () => search(true);
-async function copy() { await current()?.clipboard.copy(); }
+const readerClipboard=wireReaderClipboard({panel:$('markdown-panel'),content:$('markdown-content'),source:$('markdown-source'),api,t,notify:toast,error:report,copyTextButton:$('markdown-copy-text'),copySourceButton:$('markdown-copy-source')});
+async function copy() { if(!readerClipboard.copySelection())await current()?.clipboard.copy(); }
 $('copy-output').onclick = copy;
 $('copy-output').onmousedown=event=>event.preventDefault();
-let markdownVersion = 0;
+let markdownVersion = 0,markdownContext=null;
+$('markdown-content').addEventListener('click',event=>{
+ const link=event.target.closest('a[data-reader-link]');if(!link)return;event.preventDefault();
+ void api.openReaderLink(markdownContext?.id,link.dataset.readerLink,markdownContext?.cwd).catch(report);
+});
 async function renderMarkdown() {
   const version = ++markdownVersion, source = $('markdown-source').value.slice(0,500000);
   try { const { render } = await import('./markdown.js'); if (version === markdownVersion) render(source, $('markdown-content'), t); } catch(e) { report(e); }
 }
 function snapshot() {
-  const s = current(); if (!s) { $('markdown-source').value = t('reader.empty'); renderMarkdown(); return; }
+  const s = current();markdownContext=s?{id:s.sessionId,cwd:s.cwd}:null; if (!s) { $('markdown-source').value = t('reader.empty'); renderMarkdown(); return; }
   let text = s.term.getSelection();
   if (!text) {
     const buffer = s.term.buffer.active, lines = []; let chunk = '', total = 0;
@@ -508,6 +519,7 @@ document.addEventListener('keydown', async e => {
     e.preventDefault(); await current().clipboard.paste();
   }
 });
+installFiles({api,current,t,report,fit:requestFit});
 try { settings = await api.loadSettings(); } catch (e) { report(e); }
 options = sanitizeOptions(settings.appearance); settings.appearance = options;
 applyLocale(settings.locale);
@@ -515,3 +527,5 @@ applyAppearance();
 await applyFonts();
 await loadConfig();
 status();
+
+for(const request of await api.terminalReady())void startSession({...request.profile,launchToken:request.token});

@@ -15,18 +15,20 @@ function executable(file) {
   }
 }
 
-function bashCommand({ platform = process.platform, env = process.env, isExecutable = executable, t = english } = {}) {
-  if (platform === 'win32') {
-    const file = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'wsl.exe');
-    if (!isExecutable(file)) throw Error(t('local.missingWsl'));
-    return { file, args: ['--cd', '~', '--exec', 'bash', '-i'] };
+function defaultLocalShell(platform=process.platform) {
+  return platform==='win32'?'cmd':platform==='darwin'?'zsh':'bash';
+}
+function localCommand({platform=process.platform,env=process.env,isExecutable=executable,t=english}={}) {
+  const shell=defaultLocalShell(platform);
+  if(platform==='win32'){
+    const file=path.win32.join(env.SystemRoot||'C:\\Windows','System32','cmd.exe');
+    if(!isExecutable(file))throw Error(t('local.missingCmd'));
+    return {file,args:[]};
   }
-
-  const directories = (env.PATH || '/usr/bin:/bin').split(path.posix.delimiter);
-  const file = directories.filter(directory => path.posix.isAbsolute(directory))
-    .map(directory => path.posix.join(directory, 'bash')).find(isExecutable);
-  if (!file) throw Error(t('local.missingBash'));
-  return { file, args: ['-i'] };
+  const directories=(env.PATH||'/usr/bin:/bin').split(path.posix.delimiter);
+  const file=directories.filter(directory=>path.posix.isAbsolute(directory)).map(directory=>path.posix.join(directory,shell)).find(isExecutable);
+  if(!file)throw Error(t('local.missingShell',{shell}));
+  return {file,args:platform==='darwin'?['-l','-i']:['-i']};
 }
 
 class LocalSessions {
@@ -41,10 +43,10 @@ class LocalSessions {
       throw Error(this.t('local.invalidId'));
     }
     const { cols, rows } = dimensions(size?.cols, size?.rows, this.t);
-    const { file, args } = bashCommand({ t: this.t });
+    const { file, args } = localCommand({ t: this.t });
     const name = 'xterm-256color';
     const env = { ...process.env, TERM: name, COLORTERM: 'truecolor', TERM_PROGRAM: 'SilkTerminal' };
-    if (!windows) env.SHELL = file;
+    if(!windows)env.SHELL=file;
     const pty = require('node-pty').spawn(file, args, { name, cols, rows, cwd: os.homedir(), env });
     const session = { pty, pending: 0, seq: 0, exited: false };
     this.items.set(id, session);
@@ -59,7 +61,7 @@ class LocalSessions {
       session.exited = true;
       if (this.items.get(id) !== session) return;
       if (Number.isInteger(exitCode) && exitCode !== 0) {
-        this.send({ id, type: 'notice', message: this.t(windows ? 'local.exitWsl' : 'local.exit', { code: exitCode }) });
+        this.send({ id, type: 'notice', message: this.t('local.exit', { shell: defaultLocalShell(), code: exitCode }) });
       }
       if (!session.pending) this.close(id);
     });
@@ -108,4 +110,4 @@ class LocalSessions {
   }
 }
 
-module.exports = { LocalSessions, bashCommand };
+module.exports = { LocalSessions, localCommand, defaultLocalShell };

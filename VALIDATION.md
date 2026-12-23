@@ -72,3 +72,65 @@ These measurements include SSH transfer, terminal parsing, the Markdown snapshot
 After the workload, DOM working sets were about 106 MiB for the browser, 445 MiB for the tab, 324 MiB for the GPU process, and 46 MiB for the utility process. WebGL values were about 105, 471, 491, and 45 MiB. These figures include shared and transient pages. The suite took screenshots and allocated Markdown snapshots and test data. The first CPU sample returned zero, and dedicated GPU-memory and long-running CPU measurements were outside this run.
 
 The suite writes detailed measurements to `test-results/report.json` and a screenshot to `test-results/terminal.png`. Git ignores these generated files.
+
+
+## 0.4.0 remote files validation (2026-11-28, Windows x64)
+
+- Node SSH/SFTP integration: browse, streaming upload/download (including folders), refuse existing files, copy, move, recursive deletion guards, SQLite manifest reuse, and session cleanup.
+- Electron file UI: directory navigation, double-click local open, right-click copy/paste, cut/paste and rename, upload/download dialogs, real local File objects passed through drag/drop and the sandboxed preload, file/folder drag payloads, icon view, Chinese locale, and cache/database removal after app exit.
+- The OS opener and native drag consumer are stubbed in automation. Manual Explorer-to-app and app-to-Explorer drag interaction, and specific local editor behavior, remain outside automated coverage.
+- Existing terminal suite covers SSH, IME, clipboard, fonts, Markdown, themes, groups and splits. Bash/Zsh process tests are skipped on Windows.
+
+
+## 0.5.0 independent browser validation
+
+Independent file connections are tested with no terminal session and survive terminal-window closure. The Electron suite exercises two file tabs, config-alias interactive authentication, preserved column hierarchies, dotfile filtering, ascending/descending sorting, SFTP-only creation-time fallback and the existing file operations. Metadata unit tests cover Linux path quoting, genuine birthtimes, missing birthtimes, and stable directory-first sorting. The regular terminal suite remains required. Native Explorer drag delivery and real default-editor opening remain manual checks.
+
+
+## 0.6.0 icon and progress validation
+
+- Three icon themes: actual SVG/font loading, programming-language associations, filename/extension resolution, unknown-type fallbacks, and saved theme selection.
+- Isolated SFTP transfers: aggregate folder bytes and file count, zero-byte files, success only after finalization, and failed transfers never reaching completed state.
+- Desktop UI: real in-flight byte percentages on a delayed 2 MiB download, completed upload/download bars, visible failure cards, clear-finished behavior, and existing file-window regression coverage.
+
+
+## 0.6.1 launch validation
+
+- Desktop launch tests use a real second process to check files-only cold start, restoration/reuse of file/terminal windows, and the retained terminal-to-files button.
+- File integration checks folder-to-terminal handoff in both existing and recreated terminal windows. The loopback SSH fixture records the initial directory command, including quote, space, Unicode and shell-substitution characters. Each side retains a separate SSH connection.
+- Launch unit tests verify task targets/arguments and directory command quoting/control-character encoding. Installed task registration is checked separately using the shared application ID.
+
+
+## 0.6.2 navigation and cache progress validation
+
+The dedicated desktop fixture covers automatic same-server connections from password and SSH-config terminals, reuse of associated file tabs, OSC 7/1337 directory changes (including Unicode/spaces), missing-directory fallback, and independent lifetime after the terminal closes. It asserts that navigation never sends probe input to the terminal channel. The renderer clock verifies cache rows remain for 9,999 ms and disappear at 10,000 ms; geometry checks limit the visible task list to three 52-pixel rows.
+
+
+## 0.6.3 replacement and delete validation
+
+Protocol/UI coverage includes replacing existing uploads, skip/cancel preserving originals, batch apply-to-all prompting once, skipped progress counts, temporary-file cleanup, and click-only delete confirmation/cancellation. Unit fault tests cover atomic replacement, standard-SFTP backup fallback and publication failure rollback. Actual installed-program file tests are run before delivery.
+
+
+## 0.6.4 reader clipboard validation
+
+The dedicated Electron test reads the real native clipboard after Ctrl+C, Ctrl+Shift+C, selected-text right-click, the main toolbar copy action, source-editor selection and reader text/source buttons. Content covers Chinese, emoji, multi-line code and text beside KaTeX formulas. Captured IPC verifies reader copying does not send SIGINT to the live local terminal. Clipboard contents/formats are restored after the test. The existing terminal desktop suite is run for clipboard/IME regressions.
+
+
+## 0.6.5 links and upload progress expiry
+
+The isolated SSH/Electron test verifies default-browser dispatch (stubbed), downloaded remote-file contents before local opening (stubbed), directory navigation, relative-file links, inline path links, and unsafe protocol rejection. The virtual-clock test now includes upload, download and cache rows, all removed exactly ten seconds after completion. Reader clipboard and existing protocol tests also pass; default-browser/editor UI itself remains outside automation.
+
+
+## GitHub sync to 67b8f28 (local build 0.6.6)
+
+Merged upstream Linux IME overlap fixes and the Bash-only local-shell change while preserving the local file browser, Reader clipboard/links, transfer tasks and taskbar entry points. Reader clipboard regression now uses an isolated SSH fixture so it does not depend on local WSL availability. On this Windows host, a direct WSL Bash launch reports insufficient system resources (Wsl/Service/CreateInstance/CreateVm/HCS/0x800705aa); native WSL execution could not be validated. Bash process tests are skipped on Windows by the upstream suite.
+
+
+## 0.6.7 native Windows Bash
+
+The local shell resolves to `C:\Program Files\Git\bin\bash.exe` (GNU Bash 5.2.26, x86_64-pc-msys) on this host. Unit coverage checks Git Bash priority, native PATH fallback and rejection of the Windows system-directory WSL launcher. A real Electron/node-pty desktop test checks evaluated BASH_VERSION, Windows MINGW/MSYS uname output and tab closure on exit. This replaces the WSL local-shell behavior noted for 0.6.6.
+
+
+## 0.6.8 platform defaults
+
+The user-specified defaults are Windows CMD, Linux Bash and macOS Zsh. Unit cases verify each executable/argument selection and missing-shell errors. The Windows desktop test reads the evaluated COMSPEC output, checks the Local CMD status and verifies tab closure on exit. Linux/macOS native process execution is not available on this Windows host. This supersedes the previous Git Bash local-shell validation.

@@ -49,6 +49,8 @@ for(const name of Object.keys(pkg.dependencies)) {
     try { notices+=await readFile(path.join(directory,file),'utf8');break; } catch(e) { if(e.code!=='ENOENT')throw e; }
   }
 }
+for(const theme of ['material','vscode','seti'])notices+='\n\n=== File icons: '+theme+' ===\n'+await readFile(path.join('assets/file-icons',theme,'LICENSE.txt'),'utf8');
+notices+='\n\n=== VS Code Seti mapping license ===\n'+await readFile('assets/file-icons/seti/CODE-LICENSE.txt','utf8');
 await writeFile(path.join(target,'THIRD_PARTY_NOTICES.txt'),notices);
 console.log(`Ready: ${branded}`);
 if(process.argv.includes('--zip')) {

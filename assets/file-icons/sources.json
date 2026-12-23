@@ -1,0 +1,14 @@
+{
+  "material": {
+    "repo": "material-extensions/vscode-material-icon-theme",
+    "commit": "3bf5135d7cb7c41ffcd1c60c5f6afdb6c6e6cc41"
+  },
+  "vscode": {
+    "repo": "vscode-icons/vscode-icons",
+    "commit": "a4f1253f87a98fdf29bd20f0d024019c2c2764ea"
+  },
+  "seti": {
+    "repo": "microsoft/vscode",
+    "commit": "dcf30e97e3f18239acfa7b01cfaebf5923700e98"
+  }
+}

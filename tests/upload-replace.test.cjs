@@ -1,0 +1,6 @@
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const {publishUpload}=require('../electron/upload-replace.cjs');
+function fixture(atomic=false,failPublish=false){const files=new Map([['/target','OLD'],['/temp','NEW']]);return {files,sftp:{ext_openssh_rename:(a,b,cb)=>{if(!atomic)return cb(Object.assign(Error('Unsupported'),{code:8}));files.set(b,files.get(a));files.delete(a);cb();},rename:(a,b,cb)=>{if(a==='/temp'&&failPublish)return cb(Error('Publish failed'));if(files.has(b))return cb(Error('Exists'));if(!files.has(a))return cb(Error('Missing'));files.set(b,files.get(a));files.delete(a);cb();},unlink:(p,cb)=>{files.delete(p);cb();}}};}
+test('upload replacement uses atomic rename when available',async()=>{const f=fixture(true);await publishUpload(f.sftp,'/temp','/target',true);assert.deepEqual([...f.files],[['/target','NEW']]);});
+test('standard SFTP replacement preserves original until publication and removes backup',async()=>{const f=fixture();await publishUpload(f.sftp,'/temp','/target',true);assert.deepEqual([...f.files],[['/target','NEW']]);});
+test('failed standard SFTP publication restores the original file',async()=>{const f=fixture(false,true);await assert.rejects(publishUpload(f.sftp,'/temp','/target',true),/Publish failed/);assert.equal(f.files.get('/target'),'OLD');assert.equal(f.files.size,2);});

@@ -1,5 +1,6 @@
 const { Client, utils } = require('ssh2');
 const { randomUUID } = require('node:crypto');
+const { directoryCommand } = require('./launch.cjs');
 const { english } = require('../i18n/index.cjs');
 
 function validateProfile(p, t = english) {
@@ -18,12 +19,14 @@ class Sessions {
     this.items = new Map(); this.send = send; this.verify = verify; this.readKey = readKey; this.agent = agent;this.requestAuth=requestAuth;
     this.t = t;
   }
-  async connect(p, size) {
+  async connect(p, size, filesOnly = false, initialDirectory) {
+    const initialCommand = initialDirectory === undefined ? null : directoryCommand(initialDirectory);
     const t = this.t;
     const profile = validateProfile(p, t); dimensions(size.cols, size.rows, t);
     if (this.items.size >= 24) throw Error(t('terminal.sessionLimit'));
     const id = randomUUID(), client = new Client();
     const s = { id, client, clients:[client], channel: null, pending: 0, bytes: 0, closed: false, seq: 0 };
+    s.connectionProfile = p;
     this.items.set(id, s);
     const emit = (type, extra = {}) => this.send({ id, type, ...extra });
     const failure = e => e.level === 'client-authentication' ? t('auth.failed', {
@@ -32,6 +35,8 @@ class Sessions {
     client.on('error', e => { if(e.level==='agent' && s.authFallback){s.authHint=t('auth.agentFallback');return;}emit('error', { message: failure(e) }); this.close(id); });
     client.on('close', () => this.close(id));
     client.on('ready', () => {
+      s.ready = true;
+      if (filesOnly) { emit('ready'); return; }
       client.shell({ term: 'xterm-256color', cols: size.cols, rows: size.rows, modes: { IUTF8: 1 } }, { env: { COLORTERM: 'truecolor', TERM_PROGRAM: 'SilkTerminal' } }, (err, channel) => {
         if (err) { emit('error', { message: err.message }); return this.close(id); }
         if (s.closed) { channel.close(); return; }
@@ -47,6 +52,7 @@ class Sessions {
         channel.on('close', () => this.close(id));
         channel.once('end', () => this.close(id));
         emit('ready');
+        if(initialCommand)channel.write(initialCommand);
       });
     });
     setImmediate(async () => { try {
@@ -96,6 +102,7 @@ class Sessions {
               instructions: t('auth.unlockKey', { file }), prompts: [{ prompt: t('auth.passphrase'), echo: false }]
             });
             if (session.closed) throw Error(t('auth.sessionClosed'));
+            p.passphrase=passphrase;
             key = utils.parseKey(data, passphrase);
           }
           if (key instanceof Error) { keyErrors.push(key.message); continue; }
@@ -128,6 +135,7 @@ class Sessions {
             passwordPrompts++;
             this.requestAuth({id:session.id,kind:'password',host:p.host,alias:p.alias,username:p.username,
               instructions:t(passwordPrompts===1?'auth.enterPassword':'auth.retryPassword'),prompts:[{prompt:t('ssh.password'),echo:false}]}).then(answers=>{
+              if(!session.closed)p.password=answers[0];
               callback(session.closed?false:{type:'password',username:p.username,password:answers[0]});
             },e=>{session.authHint=e.message;callback(false);});return;
           }
