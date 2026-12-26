@@ -14,6 +14,7 @@
   "terminal.alternate": "Full screen / TUI",
   "terminal.normal": "Standard buffer",
   "terminal.resources": "{renderer} · {scrollback} line scrollback · {tabs} tabs",
+  "terminal.unread": "Unread notifications: {count}",
   "terminal.closeTab": "Close session",
   "terminal.sessionError": "{name}: {reason}",
   "terminal.sessionLimit": "Up to 24 sessions can be open at once.",

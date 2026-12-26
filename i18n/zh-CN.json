@@ -14,6 +14,7 @@
   "terminal.alternate": "全屏 / TUI",
   "terminal.normal": "标准缓冲区",
   "terminal.resources": "{renderer} · {scrollback} 行历史上限 · {tabs} 个标签",
+  "terminal.unread": "未读通知：{count}",
   "terminal.closeTab": "关闭会话",
   "terminal.sessionError": "{name}：{reason}",
   "terminal.sessionLimit": "最多同时打开 24 个会话。",

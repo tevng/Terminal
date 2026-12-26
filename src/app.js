@@ -11,6 +11,7 @@ import { defaults, calibrateFonts, sanitizeOptions } from './fonts.js';
 import {wireClipboard} from './clipboard.js';
 import {resolveAppearance} from './themes.js';
 import {installAppearance} from './appearance.js';
+import { installUnread } from './unread.js';
 import { installTabs } from './tabs.js';
 import { installPanes } from './panes.js';
 import { defaultLocale, locales, normalizeLocale, translate } from '../i18n/index.cjs';
@@ -27,6 +28,7 @@ let options = defaults, active = null, counter = 0, configResult, configError;
 let locale = defaultLocale;
 const t = (key, values) => translate(locale, key, values);
 const sessions = new Map(), bySessionId = new Map();
+const unread = installUnread({sessions, current, api, t});
 const tabStrip = installTabs($('tabs'), t);
 const paneLayout = installPanes($('panes'), t, requestFit);
 let split = null, resizeTimer;
@@ -36,6 +38,7 @@ function applyLocale(next) {
   const markdownSource = $('markdown-source');
   const isDefaultMarkdown = markdownSource.value === t('reader.empty');
   locale = normalizeLocale(next);
+  unread.refresh();
   document.documentElement.lang = locale;
   for (const node of document.querySelectorAll('[data-i18n]')) node.textContent = t(node.dataset.i18n);
   for (const [suffix, attribute] of localizedAttributes) {
@@ -192,6 +195,7 @@ function status() {
 }
 function renderWorkspace(focus) {
   const s = current();
+  unread.read();
   const visible = split?.keys || (s ? [active] : []);
   const newlyVisible = [];
   for (const session of sessions.values()) {
@@ -237,6 +241,7 @@ function removeSession(s,{closeBackend=true}={}) {
   cancelSessionAuth(s);
   if (s.sessionId) { bySessionId.delete(s.sessionId);if(closeBackend)api.close(s.sessionId).catch(report); }
   releaseGPU(s); s.term.dispose(); s.element.remove(); tabStrip.remove(s.tab); sessions.delete(s.key);
+  if (s.unread) unread.refresh();
   if (active === s.key) activate(neighbor);
   else renderWorkspace(false);
   if (splitDialog.open) {
@@ -265,6 +270,7 @@ function newSession(profile) {
     linkHandler: { activate: () => {} } });
   const fitter = new FitAddon(), search = new SearchAddon(); term.loadAddon(fitter); term.loadAddon(search); term.loadAddon(new Unicode11Addon()); term.loadAddon(new UnicodeGraphemesAddon()); term.unicode.activeVersion = options.unicode === '11' ? '11' : '15-graphemes';
   const s = { key, profile: { name: profile.name, host: profile.host, port: profile.port, username: profile.username, auth: profile.auth, local: profile.local }, term, fit: fitter, search, element, tab, label, state: 'connecting', sessionId: null, gpu: null };
+  unread.attach(s);
   s.cwd=profile.cwd||null;
   for(const code of [7,1337])term.parser.registerOscHandler(code,value=>{const folder=reportedDirectory(value,code);if(folder)s.cwd=folder;return true;});
   sessions.set(key,s); close.onclick = () => {
@@ -320,6 +326,7 @@ async function startSession(profile) {
   }
 }
 api.onEvent(event => {
+  if (event.type === 'window-focus') { unread.setFocus(event.focused); return; }
   if(event.type==='launch-directory'){void startSession({...event.profile,launchToken:event.token});return;}
   const s = bySessionId.get(event.id); if (!s) return;
   if(event.type==='auth'){queueAuth(s,event);return;}

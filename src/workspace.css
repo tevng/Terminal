@@ -119,3 +119,16 @@ button.tab-group-label {
 .pane-divider:hover::after, .pane-divider:focus-visible::after, .pane-resizing .pane-divider::after {
   background: var(--accent);
 }
+
+.tab-unread {
+  flex: none;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: #cf2546;
+  color: white;
+  font: 700 11px/18px "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: pointer;
+}

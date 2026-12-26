@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, session, clipboard, shell } = require('electron');
+const { app, nativeImage, BrowserWindow, ipcMain, dialog, session, clipboard, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
@@ -47,6 +47,18 @@ async function readJSON(file, fallback) { try { return JSON.parse(await fs.readF
 async function writeJSON(file, data) { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file + '.tmp', JSON.stringify(data, null, 2), { mode: 0o600 }); await fs.rename(file + '.tmp', file); }
 function trusted(event) { if (!win || event.sender !== win.webContents || event.senderFrame?.url !== indexURL) throw Error(t('settings.untrustedIpc')); }
 function handle(name, fn) { ipcMain.handle(name, (event, ...args) => { trusted(event); return fn(...args); }); }
+function updateBadge(count, icon) {
+  if (process.platform === 'win32') {
+    if (win && !win.isDestroyed()) win.setOverlayIcon(count ? nativeImage.createFromDataURL(icon) : null,
+      count ? t('terminal.unread', {count}) : '');
+  } else app.setBadgeCount(count);
+}
+ipcMain.on('terminal:unread', (event, count, icon) => {
+  if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame?.url !== indexURL) return;
+  if (!Number.isSafeInteger(count) || count < 0) return;
+  if (count && process.platform === 'win32' && (typeof icon !== 'string' || icon.length > 32768 || !icon.startsWith('data:image/png;base64,'))) return;
+  updateBadge(count, icon);
+});
 function checkSessionLimit() {
   if (ssh.items.size + local.items.size >= 24) throw Error(t('terminal.sessionLimit'));
 }
@@ -71,6 +83,9 @@ function verify(profile, fingerprint, parent = win) {
   });
   verification = next.catch(() => {}); return next;
 }
+function reportWindowFocus() {
+  if (win && !win.isDestroyed()) sendTerminal({type:'window-focus', focused:win.isFocused() && win.isVisible() && !win.isMinimized()});
+}
 async function openTerminalWindow() {
   if(win && !win.isDestroyed()){if(win.isMinimized())win.restore();win.show();win.focus();return;}
   terminalReady = false;
@@ -80,7 +95,8 @@ async function openTerminalWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   const target = win;
-  const closeSessions = () => { local.closeAll(); ssh.closeAll(); };
+  for (const event of ['focus','blur','minimize','restore','show','hide']) target.on(event, reportWindowFocus);
+  const closeSessions = () => { updateBadge(0); local.closeAll(); ssh.closeAll(); };
   target.webContents.on('render-process-gone', closeSessions);
   target.on('closed', () => {closeSessions();terminalReady=false;launchRequests.clear();});
   await target.loadURL(indexURL);
@@ -160,7 +176,7 @@ const runtimeReady = app.whenReady().then(async () => {
     if(answers===null)request.reject(Error(t('auth.cancelled')));else request.resolve(answers);
   });
   handle('ssh:connect', (p, size) => connectSSH(p, size));
-  handle('terminal:ready', () => {terminalReady=true;return pendingLaunches();});
+  handle('terminal:ready', () => {terminalReady=true;reportWindowFocus();return pendingLaunches();});
   handle('terminal:connect-launch', (token,size) => {
     const request=launchRequests.get(token);if(!request)throw Error('Terminal launch request expired');
     launchRequests.delete(token);return connectSSH(request.profile,size,request.folder);

@@ -1,6 +1,10 @@
 # Terminal
 
-Terminal is an Electron and xterm.js desktop terminal for local Bash sessions and SSH connections to Linux hosts.
+Terminal is an Electron and xterm.js desktop terminal for local shell sessions and SSH connections to Linux hosts.
+
+## Unread notifications (0.6.9)
+
+Background SSH and local tabs count bells (BEL), OSC 9 messages and OSC 777 notify requests. Ordinary output and OSC 9;4 progress do not count. While the window is unfocused or minimized, the selected tab accumulates notifications too. Viewing a tab or closing it clears its count. Hover over a badge for the exact count above 99. The Windows taskbar overlay shows the total. Other platforms use Electron's app badge where supported.
 
 ## Getting started
 

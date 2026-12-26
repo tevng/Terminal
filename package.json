@@ -1,6 +1,6 @@
 {
   "name": "silk-ssh-terminal",
-  "version": "0.6.8",
+  "version": "0.6.9",
   "description": "SSH and local terminal with script-aware fonts and bounded output flow",
   "main": "electron/main.cjs",
   "private": true,
@@ -15,7 +15,8 @@
     "test:launch": "npm run build && node tests/launch-ui.cjs",
     "test:locate": "npm run build && node tests/remote-locate-ui.cjs",
     "test:reader": "npm run build && node tests/reader-clipboard-ui.cjs",
-    "test:local": "npm run build && node tests/native-local-ui.cjs"
+    "test:local": "npm run build && node tests/native-local-ui.cjs",
+    "test:unread": "npm run build && node tests/unread-ui.cjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
