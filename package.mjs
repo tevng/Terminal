@@ -38,7 +38,9 @@ await rename(path.join(target,'electron.exe'),branded);
 await rcedit(branded, {icon:path.resolve('assets/terminal.ico'),'file-version':pkg.version,'product-version':pkg.version,
   'version-string':{ProductName:'Terminal',FileDescription:'Terminal',InternalName:'Terminal',OriginalFilename:'Terminal.exe',CompanyName:'Terminal'}});
 await cp('assets/terminal.ico',path.join(target,'Terminal.ico'));
-await cp('README.md',path.join(target,'README.md'));
+for (const file of ['README.md', 'CHANGELOG.md', 'docs/guide.md', 'docs/terminal.png']) {
+  await cp(file, path.join(target, file));
+}
 await cp('VALIDATION.md',path.join(target,'VALIDATION.md'));
 let notices='Terminal — third-party notices\n\nElectron runtime notices are also included in LICENSE and LICENSES.chromium.html.\n';
 for(const name of Object.keys(pkg.dependencies)) {
